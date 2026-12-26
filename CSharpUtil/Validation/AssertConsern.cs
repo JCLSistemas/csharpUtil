@@ -1,60 +1,140 @@
-﻿using System;
+using System;
 using System.IO;
-using System.Windows.Forms;
+using System.Linq;
 
 namespace CSharpUtil.Validation
 {
     public class AssertConsern
     {
-        private static string _prefixCaption = "Utilities - ";
-        public static bool AssertArgumentIsNullorEmpty(object object1, string message, string caption)
+        private static readonly string _prefixCaption = "Utilities - ";
+
+        public static bool AssertArgumentIsNullorEmpty(int value, string message, string caption)
         {
-            if (object1 == null || string.IsNullOrEmpty(object1.ToString()))
+            if (value <= 0)
             {
-                MessageBox.Show(message, string.Concat(_prefixCaption, caption), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                UiNotifier.NotifyError(string.Concat(_prefixCaption, caption), message);
                 return false;
             }
             return true;
         }
 
-        public static bool AssertArgumentIsNullorEmpty(object[] object1, string message, string caption)
+        public static bool AssertArgumentIsNullorEmpty(object object1, string message, string caption)
         {
-            if (string.IsNullOrEmpty(object1.ToString()))
+            if (object1 == null)
             {
-                MessageBox.Show(message, string.Concat(_prefixCaption, caption), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                UiNotifier.NotifyError(string.Concat(_prefixCaption, caption), message);
                 return false;
             }
+
+            if (object1 is int i && i <= 0)
+            {
+                UiNotifier.NotifyError(string.Concat(_prefixCaption, caption), message);
+                return false;
+            }
+
+            if (object1 is long l && l <= 0)
+            {
+                UiNotifier.NotifyError(string.Concat(_prefixCaption, caption), message);
+                return false;
+            }
+
+            if (object1 is short s && s <= 0)
+            {
+                UiNotifier.NotifyError(string.Concat(_prefixCaption, caption), message);
+                return false;
+            }
+
+            if (string.IsNullOrWhiteSpace(object1.ToString()))
+            {
+                UiNotifier.NotifyError(string.Concat(_prefixCaption, caption), message);
+                return false;
+            }
+
+            return true;
+        }
+
+        public static bool AssertArgumentIsNullorEmpty(object[] object1, string message, string caption)
+        {
+            if (object1 == null ||
+                object1.Length == 0 ||
+                !object1.Any(item => item != null && !string.IsNullOrWhiteSpace(item.ToString())))
+            {
+                UiNotifier.NotifyError(string.Concat(_prefixCaption, caption), message);
+                return false;
+            }
+
             return true;
         }
 
         public static bool AssertArgumentValidateFileName(ref string fileName, string prefix, string extension, string message,
             string caption)
         {
-            if (string.IsNullOrEmpty(fileName))
+            string fullCaption = string.Concat(_prefixCaption, caption);
+
+            if (string.IsNullOrWhiteSpace(fileName))
             {
-                MessageBox.Show(message, string.Concat(_prefixCaption, caption), MessageBoxButtons.OK, MessageBoxIcon.Information);
-                return false;
-            }
-            if (fileName.IndexOfAny(Path.GetInvalidPathChars()) > 0)
-            {
-                MessageBox.Show(message, string.Concat(_prefixCaption, caption), MessageBoxButtons.OK, MessageBoxIcon.Information);
+                UiNotifier.NotifyError(fullCaption, message);
                 return false;
             }
 
-           if (!Path.HasExtension(fileName)) fileName = fileName + @"\";
-            
-            string newFileName = Path.GetFileName(fileName);
-
-            if (string.IsNullOrEmpty(newFileName))
+            string trimmed = fileName.Trim();
+            if (trimmed.IndexOfAny(Path.GetInvalidPathChars()) >= 0)
             {
-                newFileName = string.Concat(prefix,"-",DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"), extension);
-                fileName = string.Concat(fileName.Trim(), newFileName.Trim());
+                UiNotifier.NotifyError(fullCaption, message);
+                return false;
             }
 
-            string newDirectoryName = string.Concat(Path.GetDirectoryName(fileName), @"\");
-            if (!Directory.Exists(newDirectoryName)) Directory.CreateDirectory(newDirectoryName);
-           
-            return true;
+            try
+            {
+                bool endsWithSeparator = trimmed.EndsWith("\\", StringComparison.Ordinal) ||
+                                         trimmed.EndsWith("/", StringComparison.Ordinal);
+
+                if (endsWithSeparator || !Path.HasExtension(trimmed))
+                {
+                    string safePrefix = string.IsNullOrWhiteSpace(prefix) ? "Arquivo" : prefix.Trim();
+                    string safeExt = extension ?? string.Empty;
+                    string generatedName = string.Concat(safePrefix, "-", DateTime.Now.ToString("yyyyMMdd-HHmmss-fff"), safeExt);
+
+                    if (generatedName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                    {
+                        UiNotifier.NotifyError(fullCaption, message);
+                        return false;
+                    }
+
+                    string normalizedDir = trimmed;
+                    if (!(normalizedDir.Length == 3 && normalizedDir[1] == ':' && (normalizedDir[2] == '\\' || normalizedDir[2] == '/')) &&
+                        !(normalizedDir.Length == 1 && (normalizedDir[0] == '\\' || normalizedDir[0] == '/')))
+                    {
+                        normalizedDir = normalizedDir.TrimEnd('\\', '/');
+                    }
+
+                    trimmed = string.IsNullOrEmpty(normalizedDir)
+                        ? generatedName
+                        : Path.Combine(normalizedDir, generatedName);
+                }
+
+                string finalFileName = Path.GetFileName(trimmed);
+                if (string.IsNullOrWhiteSpace(finalFileName) ||
+                    finalFileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+                {
+                    UiNotifier.NotifyError(fullCaption, message);
+                    return false;
+                }
+
+                string directoryName = Path.GetDirectoryName(trimmed);
+                if (!string.IsNullOrWhiteSpace(directoryName) && !Directory.Exists(directoryName))
+                {
+                    Directory.CreateDirectory(directoryName);
+                }
+
+                fileName = trimmed;
+                return true;
+            }
+            catch (Exception ex)
+            {
+                UiNotifier.NotifyError(fullCaption, string.IsNullOrWhiteSpace(message) ? ex.Message : $"{message} ({ex.Message})");
+                return false;
+            }
         }
     }
 }
