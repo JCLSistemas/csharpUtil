@@ -1,49 +1,63 @@
-﻿using Newtonsoft.Json;
+using CSharpUtil.Validation;
+using Newtonsoft.Json;
 using System;
-using System.Linq;
-using System.Net;
-using System.Net.Http;
-using System.Windows.Forms;
 
 namespace CSharpUtil.Services
 {
     public static class DeOlhonoImpostoWs
-    {        
-        public static string ConsultarIBPTProdutos(string _token, string _cnpj, string _NCM, string _uf, string _ex, 
+    {
+        internal static string BuildProdutosUrl(string _token, string _cnpj, string _NCM, string _uf, string _ex,
+                                                string _codigoInterno, string _descricaoItem, string _unidadeMedida, string _valor, string _gtin)
+        {
+            string token = Uri.EscapeDataString((_token ?? string.Empty).Trim());
+            string cnpj = Uri.EscapeDataString((_cnpj ?? string.Empty).Trim());
+            string ncm = Uri.EscapeDataString((_NCM ?? string.Empty).Trim());
+            string uf = Uri.EscapeDataString((_uf ?? string.Empty).Trim());
+            string ex = Uri.EscapeDataString((_ex ?? string.Empty).Trim());
+            string codigoInterno = Uri.EscapeDataString((_codigoInterno ?? string.Empty).Trim());
+            string descricao = Uri.EscapeDataString((_descricaoItem ?? string.Empty).Trim());
+            string unidadeMedida = Uri.EscapeDataString((_unidadeMedida ?? string.Empty).Trim());
+            string valor = Uri.EscapeDataString((_valor ?? string.Empty).Trim());
+            string gtin = Uri.EscapeDataString((_gtin ?? string.Empty).Trim());
+
+            return $"https://apidoni.ibpt.org.br/api/v1/produtos?token={token}&cnpj={cnpj}&codigo={ncm}" +
+                   $"&uf={uf}&ex={ex}&codigoInterno={codigoInterno}&descricao={descricao}" +
+                   $"&unidadeMedida={unidadeMedida}&valor={valor}&gtin={gtin}";
+        }
+
+        public static string ConsultarIBPTProdutos(string _token, string _cnpj, string _NCM, string _uf, string _ex,
                                                    string _codigoInterno, string _descricaoItem, string _unidadeMedida, string _valor, string _gtin)
         {
             try
             {
-                string urlAPI = $"https://apidoni.ibpt.org.br/api/v1/produtos?token={_token.Trim()}&cnpj={_cnpj.Trim()}&codigo={_NCM.Trim()}"+
-                                    "&uf={_uf.Trim()}&ex={_ex.Trim()}&codigoInterno={_codigoInterno.Trim()}&descricao={_descricaoItem.Trim()}"+
-                                    "&unidadeMedida={_unidadeMedida.Trim()}&valor={_valor.Trim()}&gtin={_gtin.Trim()}";
-                var request = new HttpClient();
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
-                request.BaseAddress = new Uri(urlAPI);
-                var result = request.GetAsync(urlAPI).Result;               
-
-                if (result.StatusCode != HttpStatusCode.OK)
+                string urlAPI = BuildProdutosUrl(_token, _cnpj, _NCM, _uf, _ex, _codigoInterno, _descricaoItem, _unidadeMedida, _valor, _gtin);
+                if (!HttpClientFactory.GetStringWithRetry(urlAPI, "ConsultarIBPTProdutos", out string jsonoutput, out _, out _))
                 {
-                    if (result.StatusCode == HttpStatusCode.Forbidden){ MessageBox.Show("403 - Token expirado ou inválido", "Tabela IBPT");}
-                    if (result.StatusCode == HttpStatusCode.InternalServerError) { MessageBox.Show("500 - Erro interno na api de produtos", "Tabela IBPT"); }
-                    return null;
+                    return string.Empty;
                 }
 
-                var jsonoutput = result.Content.ReadAsStringAsync().Result;
+                if (string.IsNullOrWhiteSpace(jsonoutput))
+                {
+                    UiNotifier.RecordError("ConsultarIBPTProdutos: resposta vazia.");
+                    return string.Empty;
+                }
+
                 var xmldoc = JsonConvert.DeserializeXmlNode(jsonoutput, "root");
-                string xmlResult = xmldoc.InnerXml;
+                string xmlResult = xmldoc?.InnerXml ?? string.Empty;
 
-                if (xmlResult.Contains("<root><Codigo /><UF />")) { MessageBox.Show("Nenhum resultado para a pesquisa consulta realizada", "Tabela IBPT"); return null;}                
+                if (string.IsNullOrEmpty(xmlResult) || xmlResult.Contains("<root><Codigo /><UF />"))
+                {
+                    UiNotifier.RecordError("ConsultarIBPTProdutos: nenhum resultado para a consulta realizada.");
+                    return string.Empty;
+                }
+
                 return xmlResult;
-
             }
             catch (Exception ex)
             {
-                LogService.Add(ex.Message);
-                return null;
+                UiNotifier.RecordError($"ConsultarIBPTProdutos erro: {ex.Message}", ex);
+                return string.Empty;
             }
-                        
         }
-
     }
 }

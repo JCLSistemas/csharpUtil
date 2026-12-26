@@ -22,7 +22,7 @@ namespace CSharpUtil.Motoboy.Helper
                 json = json.Substring(1, json.Length - 2);
             }
 
-            return json.Trim();
+            return json;
         }
     }
 }

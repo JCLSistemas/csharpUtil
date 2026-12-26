@@ -1,54 +1,78 @@
-﻿using System;
-using System.Collections.Generic;
+using CSharpUtil.Validation;
+using System;
 using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
-using System.Net;
-using System.Net.Http;
 
 namespace CSharpUtil.Services
 {
     public static class ViaCep
     {
-        public static string GetAddressbyCep (string cep) {
+        private static bool IsTwoLetters(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length != 2)
+                return false;
 
+            return value.All(c => (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'));
+        }
+
+        public static string GetAddressbyCep(string cep)
+        {
             try
             {
-                string url = $"https://viacep.com.br/ws/{cep}/xml/";
-                var request = new HttpClient();
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
-                request.BaseAddress = new Uri(url);
-                var response = request.GetAsync(url).Result;
+                string digits = new string((cep ?? string.Empty).Where(char.IsDigit).ToArray());
+                if (digits.Length != 8)
+                {
+                    UiNotifier.RecordError($"ViaCep.GetAddressbyCep: CEP inválido '{cep}'.");
+                    return string.Empty;
+                }
 
-                return response.Content.ReadAsStringAsync().Result;
+                string url = $"https://viacep.com.br/ws/{digits}/xml/";
+                if (!HttpClientFactory.GetStringWithRetry(url, $"ViaCep.GetAddressbyCep({digits})", out string body, out _, out _))
+                {
+                    return string.Empty;
+                }
+
+                return body ?? string.Empty;
             }
             catch (Exception ex)
             {
-                LogService.Add(ex.Message);
-                return ex.Message;
+                UiNotifier.RecordError($"ViaCep.GetAddressbyCep erro: {ex.Message}", ex);
+                return string.Empty;
             }
         }
 
-        public static string GetCepByAddress(string uf, string cidade, string endereco) {
+        public static string GetCepByAddress(string uf, string cidade, string endereco)
+        {
             try
             {
-                string url = $"https://viacep.com.br/ws/{uf}/{cidade}/{endereco}/xml/";
-                var request = new HttpClient();
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
-                request.BaseAddress = new Uri(url);
-                var response = request.GetAsync(url).Result;
+                string safeUf = (uf ?? string.Empty).Trim();
+                string safeCidade = (cidade ?? string.Empty).Trim();
+                string safeEndereco = (endereco ?? string.Empty).Trim();
 
-                return response.Content.ReadAsStringAsync().Result;
+                if (!IsTwoLetters(safeUf))
+                {
+                    UiNotifier.RecordError($"ViaCep.GetCepByAddress: UF inválida '{safeUf}'. Informe exatamente 2 letras.");
+                    return string.Empty;
+                }
+
+                if (safeCidade.Length < 3 || safeEndereco.Length < 3)
+                {
+                    UiNotifier.RecordError("ViaCep.GetCepByAddress: cidade e endereço devem ter ao menos 3 caracteres.");
+                    return string.Empty;
+                }
+
+                string url = $"https://viacep.com.br/ws/{Uri.EscapeDataString(safeUf.ToUpperInvariant())}/{Uri.EscapeDataString(safeCidade)}/{Uri.EscapeDataString(safeEndereco)}/xml/";
+                if (!HttpClientFactory.GetStringWithRetry(url, $"ViaCep.GetCepByAddress({safeUf.ToUpperInvariant()}/{safeCidade})", out string body, out _, out _))
+                {
+                    return string.Empty;
+                }
+
+                return body ?? string.Empty;
             }
             catch (Exception ex)
             {
-                LogService.Add(ex.Message);
-                return ex.Message;
+                UiNotifier.RecordError($"ViaCep.GetCepByAddress erro: {ex.Message}", ex);
+                return string.Empty;
             }
-
-
         }
-
-
     }
 }

@@ -2,6 +2,7 @@ using CSharpUtil.Services;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -15,6 +16,24 @@ namespace CSharpUtil.Motoboy
 {
     public class VivaMotoApiService : IDisposable
     {
+        private static readonly HashSet<string> SensitiveHeaderNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "X-Sync-Key",
+            "Authorization",
+            "Set-Cookie",
+            "Cookie",
+            "Token"
+        };
+
+        private static readonly Regex SensitiveHeaderLineRegex = new Regex(
+            @"((?:X-Sync-Key|Authorization)\s*:\s*)([^\r\n]+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SensitiveJsonFieldRegex = new Regex(
+            @"(""(?:X-Sync-Key|senha|password|senhaHash|token|authorization)""\s*:\s*"")[^""]*("")",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private readonly HttpMessageHandler _customHandler;
         private HttpClient _httpClient = null;
         private string _baseUrl = "";
         private string _syncKey = "";
@@ -32,7 +51,13 @@ namespace CSharpUtil.Motoboy
         /// Configura TLS moderno (TLS 1.2 / 1.3), timeout e headers padrão.
         /// </summary>
         public VivaMotoApiService(string baseUrl, string syncKey = "")
+            : this(baseUrl, syncKey, null)
         {
+        }
+
+        internal VivaMotoApiService(string baseUrl, string syncKey, HttpMessageHandler messageHandler)
+        {
+            _customHandler = messageHandler;
             Inicializar(baseUrl, syncKey);
         }
 
@@ -40,19 +65,28 @@ namespace CSharpUtil.Motoboy
         {
             try
             {
-                // Configuração segura de TLS (TLS 1.2 e TLS 1.3)
+                // Configuração segura de TLS sem remover protocolos mais novos e sem reativar TLS 1.0/1.1
                 const SecurityProtocolType Tls13 = (SecurityProtocolType)12288;
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | Tls13;
+                try
+                {
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12 | Tls13;
+                }
+                catch (NotSupportedException)
+                {
+                    ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+                }
+
+                ServicePointManager.SecurityProtocol &= ~(SecurityProtocolType.Ssl3 | SecurityProtocolType.Tls | SecurityProtocolType.Tls11);
 
                 _baseUrl = (baseUrl ?? "").Trim().TrimEnd('/') + "/";
                 _syncKey = (syncKey ?? "").Trim();
 
                 _httpClient?.Dispose();
-                _httpClient = new HttpClient
-                {
-                    BaseAddress = new Uri(_baseUrl),
-                    Timeout = TimeSpan.FromSeconds(60)
-                };
+                _httpClient = _customHandler != null
+                    ? new HttpClient(_customHandler, disposeHandler: false)
+                    : new HttpClient();
+                _httpClient.BaseAddress = new Uri(_baseUrl);
+                _httpClient.Timeout = TimeSpan.FromSeconds(60);
 
                 _httpClient.DefaultRequestHeaders.Accept.Clear();
                 _httpClient.DefaultRequestHeaders.Accept.Add(
@@ -71,7 +105,7 @@ namespace CSharpUtil.Motoboy
             {
                 _inicializado = false;
                 _ultimoErro = $"Erro ao inicializar: {ex.Message}";
-                LogService.AddToSubfolder("ERRO ao inicializar: " + ex, "VivaMoto_Inicio");
+                LogError("ERRO ao inicializar: " + ex);
             }
         }
 
@@ -81,10 +115,13 @@ namespace CSharpUtil.Motoboy
         public void ConfigurarChave(string syncKey)
         {
             _syncKey = (syncKey ?? "").Trim();
-            if (_httpClient != null && !string.IsNullOrEmpty(_syncKey))
+            if (_httpClient != null)
             {
                 _httpClient.DefaultRequestHeaders.Remove("X-Sync-Key");
-                _httpClient.DefaultRequestHeaders.Add("X-Sync-Key", _syncKey);
+                if (!string.IsNullOrEmpty(_syncKey))
+                {
+                    _httpClient.DefaultRequestHeaders.Add("X-Sync-Key", _syncKey);
+                }
             }
         }
 
@@ -96,12 +133,10 @@ namespace CSharpUtil.Motoboy
         /// <returns>1 se a chave for válida e a API responder com sucesso; 0 em caso de erro.</returns>
         public int Login(string chaveSync)
         {
-            LogDebug("=== INICIANDO LOGIN / VALIDAÇÃO DE CHAVE ===");
-
             if (!_inicializado || _httpClient == null)
             {
                 _ultimoErro = "Cliente não inicializado. Chame MtbInicializarAPI primeiro.";
-                LogDebug("ERRO: " + _ultimoErro);
+                LogError("ERRO Login: " + _ultimoErro);
                 return 0;
             }
 
@@ -110,7 +145,7 @@ namespace CSharpUtil.Motoboy
             if (string.IsNullOrEmpty(chave))
             {
                 _ultimoErro = "Chave de integração (X-Sync-Key) não informada.";
-                LogDebug("ERRO: " + _ultimoErro);
+                LogError("ERRO Login: " + _ultimoErro);
                 return 0;
             }
 
@@ -120,50 +155,44 @@ namespace CSharpUtil.Motoboy
 
             try
             {
-                LogDebug("Testando conexão e validando chave X-Sync-Key na API...");
-
-                // Faz um probe seguro enviando um lote vazio de empresas para validar a chave
-                var content = new StringContent("{\"empresas\":[]}", Encoding.UTF8, "application/json");
-
-                var response = Task.Run(async () =>
+                const string probePayload = "{\"empresas\":[]}";
+                using (var content = new StringContent(probePayload, Encoding.UTF8, "application/json"))
+                using (HttpResponseMessage response = Task.Run(async () =>
                     await _httpClient.PostAsync("api/sync/empresas", content).ConfigureAwait(false)
-                ).GetAwaiter().GetResult();
-
-                var responseString = Task.Run(async () =>
-                    await response.Content.ReadAsStringAsync().ConfigureAwait(false)
-                ).GetAwaiter().GetResult();
-
-                _ultimaResposta = responseString;
-                LogHttpDetails("POST", "api/sync/empresas", "{\"empresas\":[]}", response, responseString);
-
-                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                ).GetAwaiter().GetResult())
                 {
-                    _syncKey = "";
-                    _httpClient.DefaultRequestHeaders.Remove("X-Sync-Key");
-                    _ultimoErro = "Chave de integração inválida (HTTP 401 Unauthorized). Verifique a chave configurada.";
-                    LogDebug("ERRO: " + _ultimoErro);
-                    return 0;
-                }
+                    string responseString = Task.Run(async () =>
+                        await response.Content.ReadAsStringAsync().ConfigureAwait(false)
+                    ).GetAwaiter().GetResult();
 
-                if (!response.IsSuccessStatusCode)
-                {
-                    _syncKey = "";
-                    _httpClient.DefaultRequestHeaders.Remove("X-Sync-Key");
-                    _ultimoErro = $"Erro ao validar conexão com a API (HTTP {(int)response.StatusCode}): {responseString}";
-                    LogDebug("ERRO: " + _ultimoErro);
-                    return 0;
-                }
+                    _ultimaResposta = responseString;
 
-                _ultimoErro = "";
-                LogDebug("Login OK: Chave X-Sync-Key validada com sucesso na API.");
-                return 1;
+                    if (response.StatusCode == HttpStatusCode.Unauthorized || response.StatusCode == HttpStatusCode.Forbidden)
+                    {
+                        _syncKey = "";
+                        _httpClient.DefaultRequestHeaders.Remove("X-Sync-Key");
+                        _ultimoErro = $"Chave de integração rejeitada (HTTP {(int)response.StatusCode} {response.StatusCode}). Verifique a chave configurada.";
+                        LogError("ERRO Login: " + _ultimoErro);
+                        LogHttpDetails("POST", "api/sync/empresas", probePayload, response, responseString);
+                        return 0;
+                    }
+
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        _ultimoErro = $"Erro ao validar conexão com a API (HTTP {(int)response.StatusCode}): {responseString}";
+                        LogError("ERRO Login: " + _ultimoErro);
+                        LogHttpDetails("POST", "api/sync/empresas", probePayload, response, responseString);
+                        return 0;
+                    }
+
+                    _ultimoErro = "";
+                    return 1;
+                }
             }
             catch (Exception ex)
             {
-                _syncKey = "";
-                _httpClient.DefaultRequestHeaders.Remove("X-Sync-Key");
                 _ultimoErro = $"Exceção ao conectar à API: {ex.Message}";
-                LogDebug("EXCEÇÃO: " + ex);
+                LogError("EXCEÇÃO Login: " + ex);
                 return 0;
             }
         }
@@ -178,89 +207,121 @@ namespace CSharpUtil.Motoboy
             if (!_inicializado || _httpClient == null)
             {
                 _ultimoErro = "Cliente não inicializado.";
-                LogDebug("ERRO: " + _ultimoErro);
+                LogError("ERRO EnviarPost: " + _ultimoErro);
                 return 0;
             }
 
             if (string.IsNullOrEmpty(_syncKey))
             {
                 _ultimoErro = "Não autenticado. Chame MtbLogin informando a chave de integração (X-Sync-Key).";
-                LogDebug("ERRO: " + _ultimoErro);
+                LogError("ERRO EnviarPost: " + _ultimoErro);
                 return 0;
             }
 
             try
             {
-                string relativePath = endpoint.TrimStart('/');
-                var content = new StringContent(jsonPayload ?? "{}", Encoding.UTF8, "application/json");
+                string relativePath = (endpoint ?? string.Empty).TrimStart('/');
+                string payloadToSend = jsonPayload ?? "{}";
 
-                LogDebug("=== ENVIANDO POST ===");
-                LogDebug("Endpoint: " + relativePath);
-                LogDebug("Payload: " + RedigirDadosSensiveis(jsonPayload));
-
-                HttpResponseMessage response = Task.Run(async () =>
+                using (var content = new StringContent(payloadToSend, Encoding.UTF8, "application/json"))
+                using (HttpResponseMessage response = Task.Run(async () =>
                     await _httpClient.PostAsync(relativePath, content).ConfigureAwait(false)
-                ).GetAwaiter().GetResult();
-
-                string responseString = Task.Run(async () =>
-                    await response.Content.ReadAsStringAsync().ConfigureAwait(false)
-                ).GetAwaiter().GetResult();
-
-                _ultimaResposta = responseString;
-                LogHttpDetails("POST", relativePath, jsonPayload, response, responseString);
-
-                if (response.StatusCode == HttpStatusCode.Unauthorized)
+                ).GetAwaiter().GetResult())
                 {
-                    _ultimoErro = "HTTP 401: Chave de integração inválida ou ausente (X-Sync-Key).";
-                    LogDebug("ERRO: " + _ultimoErro);
-                    return 0;
-                }
+                    string responseString = Task.Run(async () =>
+                        await response.Content.ReadAsStringAsync().ConfigureAwait(false)
+                    ).GetAwaiter().GetResult();
 
-                if ((int)response.StatusCode == 413)
-                {
-                    _ultimoErro = "HTTP 413: Lote ou tamanho de payload excedeu os limites suportados pela API.";
-                    LogDebug("ERRO: " + _ultimoErro);
-                    return 0;
-                }
+                    _ultimaResposta = responseString;
 
-                if (!response.IsSuccessStatusCode)
-                {
-                    _ultimoErro = $"HTTP {(int)response.StatusCode}: {responseString}";
-                    LogDebug("ERRO: " + _ultimoErro);
-                    return 0;
-                }
-
-                // Analisa o retorno estruturado da API PHP para verificar se houve erros em itens
-                try
-                {
-                    var obj = JObject.Parse(responseString);
-                    bool sucesso = obj["sucesso"] != null && (bool)obj["sucesso"];
-                    int totalErros = obj["totalErros"] != null ? (int)obj["totalErros"] : 0;
-
-                    if (!sucesso || totalErros > 0)
+                    if (response.StatusCode == HttpStatusCode.Unauthorized)
                     {
-                        string msg = obj["mensagem"]?.ToString() ?? "Erros no processamento do lote.";
-                        _ultimoErro = $"Aviso ({totalErros} erros): {msg}";
-                        LogDebug("AVISO: " + _ultimoErro);
+                        _ultimoErro = "HTTP 401: Chave de integração inválida ou ausente (X-Sync-Key).";
+                        LogError($"ERRO POST {relativePath}: {_ultimoErro}");
+                        LogHttpDetails("POST", relativePath, payloadToSend, response, responseString);
                         return 0;
                     }
 
-                    _ultimoErro = "";
-                    LogDebug("Requisição processada com 100% de sucesso.");
-                    return 1;
-                }
-                catch (JsonException)
-                {
-                    _ultimoErro = "";
-                    return 1;
+                    if ((int)response.StatusCode == 413)
+                    {
+                        _ultimoErro = "HTTP 413: Lote ou tamanho de payload excedeu os limites suportados pela API.";
+                        LogError($"ERRO POST {relativePath}: {_ultimoErro}");
+                        LogHttpDetails("POST", relativePath, payloadToSend, response, responseString);
+                        return 0;
+                    }
+
+                    if (!response.IsSuccessStatusCode)
+                    {
+                        _ultimoErro = $"HTTP {(int)response.StatusCode}: {responseString}";
+                        LogError($"ERRO POST {relativePath}: {_ultimoErro}");
+                        LogHttpDetails("POST", relativePath, payloadToSend, response, responseString);
+                        return 0;
+                    }
+
+                    // Analisa o retorno estruturado da API PHP para verificar se houve erros em itens
+                    try
+                    {
+                        var obj = JObject.Parse(responseString);
+                        bool sucesso = obj["sucesso"] != null && (bool)obj["sucesso"];
+                        int totalErros = obj["totalErros"] != null ? (int)obj["totalErros"] : 0;
+
+                        if (!sucesso || totalErros > 0)
+                        {
+                            string msg = obj["mensagem"]?.ToString() ?? "Erros no processamento do lote.";
+                            string detalhesErros = ExtrairDetalhesErros(obj["erros"]);
+                            _ultimoErro = string.IsNullOrEmpty(detalhesErros)
+                                ? $"Aviso ({totalErros} erros): {msg}"
+                                : $"Aviso ({totalErros} erros): {msg} | Detalhes: {detalhesErros}";
+
+                            LogError($"AVISO POST {relativePath}: {_ultimoErro}");
+                            LogHttpDetails("POST", relativePath, payloadToSend, response, responseString);
+                            return 0;
+                        }
+
+                        _ultimoErro = "";
+                        return 1;
+                    }
+                    catch (JsonException ex)
+                    {
+                        string corpoSanitizado = RedigirDadosSensiveis(responseString ?? string.Empty)
+                            .Replace("\r", " ")
+                            .Replace("\n", " ")
+                            .Trim();
+                        string trecho = corpoSanitizado.Length > 200
+                            ? corpoSanitizado.Substring(0, 200)
+                            : corpoSanitizado;
+                        _ultimoErro = $"Resposta inválida (não-JSON) da API: {trecho}";
+                        LogError($"ERRO JsonException POST {relativePath}: {ex.Message} | Trecho: {trecho}");
+                        LogHttpDetails("POST", relativePath, payloadToSend, response, responseString);
+                        return 0;
+                    }
                 }
             }
             catch (Exception ex)
             {
                 _ultimoErro = $"Exceção ao enviar POST: {ex.Message}";
-                LogDebug("EXCEÇÃO: " + ex);
+                LogError("EXCEÇÃO EnviarPost: " + ex);
                 return 0;
             }
+        }
+
+        internal static string ExtrairDetalhesErros(JToken errosToken)
+        {
+            if (errosToken == null)
+                return string.Empty;
+
+            if (errosToken is JArray arr && arr.Count > 0)
+            {
+                var itens = arr
+                    .Select(item => item.Type == JTokenType.String ? item.ToString() : item.ToString(Formatting.None))
+                    .Where(s => !string.IsNullOrWhiteSpace(s));
+                return string.Join("; ", itens);
+            }
+
+            if (errosToken.Type == JTokenType.String)
+                return errosToken.ToString().Trim();
+
+            return string.Empty;
         }
 
         private string EnveloparSeNecessario(string json, string containerKey)
@@ -268,20 +329,13 @@ namespace CSharpUtil.Motoboy
             if (string.IsNullOrWhiteSpace(json)) return "{\"" + containerKey + "\":[]}";
             string trimmed = json.Trim();
 
-            // Se for um array puro: [ {...}, {...} ]
             if (trimmed.StartsWith("["))
             {
                 return "{\"" + containerKey + "\":" + trimmed + "}";
             }
 
-            // Se for um objeto JSON: { ... }
             if (trimmed.StartsWith("{"))
             {
-                // 1. Normalização via Regex para corrigir inconsistências de maiúsculas/minúsculas no nó raiz
-                // Ex: "Empresas": [ ... ] -> "empresas": [ ... ]
-                //     "Ordens": [ ... ]   -> "ordens": [ ... ]
-                //     "Usuarios": [ ... ] -> "usuarios": [ ... ]
-                //     "Updates": [ ... ] ou "Atualizacoes": [ ... ] -> "updates": [ ... ]
                 string pattern = containerKey.Equals("updates", StringComparison.OrdinalIgnoreCase)
                     ? @"^(\s*\{\s*)""(?:updates|atualizacoes)""(\s*:)"
                     : @"^(\s*\{\s*)""" + Regex.Escape(containerKey) + @"""(\s*:)";
@@ -291,7 +345,6 @@ namespace CSharpUtil.Motoboy
                     return Regex.Replace(trimmed, pattern, "$1\"" + containerKey + "\"$2", RegexOptions.IgnoreCase);
                 }
 
-                // 2. Tratamento defensivo via JToken caso o JSON seja um único item ou contenha a chave em outra formatação
                 try
                 {
                     var token = JToken.Parse(trimmed);
@@ -313,8 +366,6 @@ namespace CSharpUtil.Motoboy
                             return trimmed;
                         }
 
-                        // Se é um objeto simples (ex: { "id": "...", "nome": "..." }) sem contêiner de lote,
-                        // envolve o item único dentro de um array no formato esperado pela API
                         return "{\"" + containerKey + "\":[" + trimmed + "]}";
                     }
                 }
@@ -351,10 +402,10 @@ namespace CSharpUtil.Motoboy
             return EnviarPost("api/sync/status", payload);
         }
 
-        public string ObterSenhaHash(string password)
+        public static string ComputePasswordHash(string password)
         {
             if (string.IsNullOrEmpty(password))
-                return "";
+                return string.Empty;
 
             using (var sha256 = SHA256.Create())
             {
@@ -363,65 +414,80 @@ namespace CSharpUtil.Motoboy
             }
         }
 
+        public string ObterSenhaHash(string password)
+        {
+            return ComputePasswordHash(password);
+        }
+
         public string ObterUltimoErro() => _ultimoErro;
         public string ObterUltimaResposta() => _ultimaResposta;
 
-        private void LogDebug(string mensagem)
+        private void LogError(string mensagem)
         {
-            LogService.AddToSubfolder(mensagem, "VivaMoto_Debug");
+            LogService.AddToSubfolder(mensagem, "VivaMoto_Error");
         }
 
-        private string RedigirDadosSensiveis(string texto)
+        internal static string RedigirDadosSensiveis(string texto)
         {
             if (string.IsNullOrEmpty(texto)) return "";
-            var sanitizado = Regex.Replace(
-                texto,
-                @"(X-Sync-Key:\s*)([^\r\n]+)",
-                "$1[REDACTED]",
-                RegexOptions.IgnoreCase);
-            sanitizado = Regex.Replace(
-                sanitizado,
-                @"(""senha""\s*:\s*"")[^""]+("")",
-                "$1[REDACTED]$2",
-                RegexOptions.IgnoreCase);
+
+            var sanitizado = SensitiveHeaderLineRegex.Replace(texto, "$1[REDACTED]");
+            sanitizado = SensitiveJsonFieldRegex.Replace(sanitizado, "$1[REDACTED]$2");
             return sanitizado;
+        }
+
+        private static string FormatHeaders(HttpHeaders headers)
+        {
+            if (headers == null)
+                return string.Empty;
+
+            var sb = new StringBuilder();
+            foreach (var header in headers)
+            {
+                string valor = SensitiveHeaderNames.Contains(header.Key)
+                    ? "[REDACTED]"
+                    : string.Join(", ", header.Value);
+                sb.AppendLine($"{header.Key}: {valor}");
+            }
+            return sb.ToString();
         }
 
         private void LogHttpDetails(string method, string endpoint, string requestBody, HttpResponseMessage response, string responseBody)
         {
             try
             {
-                var requestHeaders = new StringBuilder();
-                if (_httpClient?.DefaultRequestHeaders != null)
+                string requestHeaders = FormatHeaders(_httpClient?.DefaultRequestHeaders);
+
+                var responseHeadersBuilder = new StringBuilder();
+                if (response?.Headers != null)
                 {
-                    foreach (var header in _httpClient.DefaultRequestHeaders)
-                    {
-                        string valor = header.Key.Equals("X-Sync-Key", StringComparison.OrdinalIgnoreCase)
-                            ? "[REDACTED]"
-                            : string.Join(", ", header.Value);
-                        requestHeaders.AppendLine($"{header.Key}: {valor}");
-                    }
+                    responseHeadersBuilder.Append(FormatHeaders(response.Headers));
+                }
+                if (response?.Content?.Headers != null)
+                {
+                    responseHeadersBuilder.Append(FormatHeaders(response.Content.Headers));
                 }
 
                 string responseStatus = response != null
                     ? $"{(int)response.StatusCode} ({response.ReasonPhrase})"
                     : "N/A";
 
-                string safeBody = RedigirDadosSensiveis(requestBody);
+                string safeRequestBody = RedigirDadosSensiveis(requestBody);
+                string safeResponseBody = RedigirDadosSensiveis(responseBody);
 
                 LogService.LogHttpRequest(
                     method,
                     _baseUrl + endpoint,
-                    requestHeaders.ToString(),
-                    safeBody,
+                    requestHeaders,
+                    safeRequestBody,
                     responseStatus,
-                    "",
-                    responseBody ?? ""
+                    responseHeadersBuilder.ToString(),
+                    safeResponseBody
                 );
             }
             catch (Exception ex)
             {
-                LogDebug("Erro ao gravar log HTTP: " + ex.Message);
+                LogError("Erro ao gravar log HTTP: " + ex.Message);
             }
         }
 
