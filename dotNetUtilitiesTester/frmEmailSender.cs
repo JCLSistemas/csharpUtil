@@ -67,7 +67,7 @@ namespace dotNetUtilitiesTester
 
         private void btnSendEmail_Click(object sender, EventArgs e)
         {
-            if (new Email().Send(txtFromName.Text, txtFrom.Text, txtTo.Text, txtCc.Text, txtBcc.Text, txtSubject.Text,
+            if (new EmailKit().Send(txtFromName.Text, txtFrom.Text, txtTo.Text, txtCc.Text, txtBcc.Text, txtSubject.Text,
                 txtBody.Text, txtAttachments.Text, txtUser.Text, txtPassword.Text, txtSMTPHost.Text, 
                 Convert.ToInt32(txtPort.Text), Convert.ToInt32(chkAutentication.CheckState), 
                 Convert.ToInt32(chkEnableSSL.CheckState), Convert.ToInt32(chkUseDefaultCredentials.CheckState)))
