@@ -1,6 +1,6 @@
 <Project>
   <PropertyGroup>
-    <!-- Necessário para versionamento automático com AssemblyVersion("1.0.*") -->
+    <!-- NecessÃ¡rio para versionamento automÃ¡tico com AssemblyVersion("1.0.*") -->
     <Deterministic>false</Deterministic>
   </PropertyGroup>
 </Project>

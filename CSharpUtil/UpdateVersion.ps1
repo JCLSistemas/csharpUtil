@@ -1,6 +1,6 @@
-# Script para atualizaÁ„o manual de vers„o quando necess·rio
+Ôªø# Script para atualiza√ß√£o manual de vers√£o quando necess√°rio
 # Uso: .\UpdateVersion.ps1 -Major 1 -Minor 0 -Build 0
-# Ou simplesmente: .\UpdateVersion.ps1 para incrementar a revis„o
+# Ou simplesmente: .\UpdateVersion.ps1 para incrementar a revis√£o
 
 param(
     [int]$Major = -1,
@@ -13,19 +13,20 @@ param(
 $assemblyInfoPath = Join-Path $PSScriptRoot "Properties\AssemblyInfo.cs"
 
 if (-not (Test-Path $assemblyInfoPath)) {
-    Write-Error "Arquivo AssemblyInfo.cs n„o encontrado em: $assemblyInfoPath"
+    Write-Error "Arquivo AssemblyInfo.cs n√£o encontrado em: $assemblyInfoPath"
     exit 1
 }
 
-$content = Get-Content $assemblyInfoPath -Raw
+$content = Get-Content $assemblyInfoPath -Raw -Encoding UTF8
 
-# Extrai vers„o atual (formato: X.X.* ou X.X.X.X)
-if ($content -match 'AssemblyVersion\("(\d+)\.(\d+)\.?\*?\.?(\d*)"') {
+# Extrai vers√£o atual (formato: X.X.* ou X.X.X.X)
+if ($content -match 'AssemblyVersion\("(\d+)\.(\d+)\.(\*|\d+)(?:\.(\*|\d+))?"\)') {
     $currentMajor = [int]$Matches[1]
     $currentMinor = [int]$Matches[2]
-    
-    Write-Host "Vers„o atual: $currentMajor.$currentMinor.*" -ForegroundColor Cyan
-    
+    $currentBuildToken = $Matches[3]
+
+    Write-Host "Vers√£o atual: $currentMajor.$currentMinor.$currentBuildToken" -ForegroundColor Cyan
+
     # Aplica incrementos se solicitado
     if ($IncrementMajor) {
         $currentMajor++
@@ -36,22 +37,32 @@ if ($content -match 'AssemblyVersion\("(\d+)\.(\d+)\.?\*?\.?(\d*)"') {
         $currentMinor++
         Write-Host "Incrementando Minor version..." -ForegroundColor Yellow
     }
-    
-    # Aplica valores especÌficos se fornecidos
+
+    # Aplica valores espec√≠ficos se fornecidos
     if ($Major -ge 0) { $currentMajor = $Major }
     if ($Minor -ge 0) { $currentMinor = $Minor }
-    
-    $newVersion = "$currentMajor.$currentMinor.*"
-    
+
+    if ($Build -ge 0) {
+        $newVersion = "$currentMajor.$currentMinor.$Build.0"
+    }
+    else {
+        $newVersion = "$currentMajor.$currentMinor.*"
+    }
+
     # Atualiza o arquivo
     $content = $content -replace 'AssemblyVersion\("[^"]+"\)', "AssemblyVersion(`"$newVersion`")"
-    
+
     Set-Content $assemblyInfoPath $content -NoNewline -Encoding UTF8
-    
-    Write-Host "Nova vers„o: $newVersion" -ForegroundColor Green
-    Write-Host "Build e Revision ser„o gerados automaticamente na compilaÁ„o." -ForegroundColor Gray
+
+    Write-Host "Nova vers√£o: $newVersion" -ForegroundColor Green
+    if ($Build -ge 0) {
+        Write-Host "Vers√£o expl√≠cita definida com Build=$Build." -ForegroundColor Gray
+    }
+    else {
+        Write-Host "Build e Revision ser√£o gerados automaticamente na compila√ß√£o." -ForegroundColor Gray
+    }
 }
 else {
-    Write-Error "N„o foi possÌvel encontrar AssemblyVersion no arquivo."
+    Write-Error "N√£o foi poss√≠vel encontrar AssemblyVersion no arquivo."
     exit 1
 }
