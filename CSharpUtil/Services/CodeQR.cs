@@ -1,50 +1,66 @@
-﻿using CSharpUtil.Validation;
+using CSharpUtil.Validation;
 using QRCoder;
 using System;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
-using System.Windows.Forms;
 
 namespace CSharpUtil.Services
 {
     public class CodeQR
     {
+        private static ImageFormat ResolveImageFormat(string filePath)
+        {
+            string ext = (Path.GetExtension(filePath) ?? string.Empty).ToLowerInvariant();
+            switch (ext)
+            {
+                case ".bmp":
+                    return ImageFormat.Bmp;
+                case ".jpg":
+                case ".jpeg":
+                    return ImageFormat.Jpeg;
+                case ".gif":
+                    return ImageFormat.Gif;
+                case ".png":
+                    return ImageFormat.Png;
+                default:
+                    return ImageFormat.Bmp;
+            }
+        }
+
         public string Generate(string content, string destinationPath)
         {
             try
             {
-                AssertConsern.AssertArgumentValidateFileName(ref destinationPath, "QRCOde", ".png",
-                                            "Nome do QRCode inválido!", "Geração do Código QRCode");
+                if (string.IsNullOrWhiteSpace(content))
+                {
+                    UiNotifier.NotifyError("CodeQR", "Conteúdo do QRCode não informado.");
+                    return string.Empty;
+                }
 
-                //BarcodeQRCode qrcode = new BarcodeQRCode(content, 100, 100, null);
+                if (!AssertConsern.AssertArgumentValidateFileName(ref destinationPath, "QRCOde", ".bmp",
+                    "Nome do QRCode inválido!", "Geração do Código QRCode"))
+                {
+                    return string.Empty;
+                }
 
-                //iTextSharp.text.Image imgQrCode = qrcode.GetImage();
+                string pathImage = destinationPath.Trim();
+                ImageFormat format = ResolveImageFormat(pathImage);
 
-                //FileStream fs = new FileStream(
-                ////Image img = new Image();
+                using (var qrcodeGenerator = new QRCodeGenerator())
+                using (var qrcodeData = qrcodeGenerator.CreateQrCode(content, QRCodeGenerator.ECCLevel.Q))
+                using (var qrcode = new QRCode(qrcodeData))
+                using (var qrcodeImg = qrcode.GetGraphic(4))
+                {
+                    qrcodeImg.Save(pathImage, format);
+                }
 
-                ////qrcode.CreateDrawingImage(Color.Black, Color.White);
-                //img = (new Bitmap(img, new Size(800, 150)));
-                //img.Save(destinationPath.Trim(), img.Jpeg);
-                //return destinationPath.Trim();
-
-
-                QRCodeGenerator qrcodeGenerator = new QRCodeGenerator();
-                QRCodeData qrcodeData = qrcodeGenerator.CreateQrCode(content, QRCodeGenerator.ECCLevel.Q);
-                QRCode qrcode = new QRCode(qrcodeData);
-
-                Image qrcodeimg = qrcode.GetGraphic(4);
-                qrcodeimg.Save(destinationPath.Trim(), ImageFormat.Jpeg);               
-                
-
-                return destinationPath.Trim();
+                return pathImage;
             }
             catch (Exception ex)
             {
-                LogService.Add(ex.Message);
-                MessageBox.Show(ex.Message, "CodeQR");
-                return "";
+                UiNotifier.NotifyError("CodeQR", ex.Message);
+                return string.Empty;
             }
         }
     }

@@ -1,22 +1,58 @@
-﻿using System;
-using iTextSharp.text.pdf;
-using System.Drawing;
-using System.Drawing.Imaging;
-using System.Windows.Forms;
 using CSharpUtil.Validation;
+using iTextSharp.text.pdf;
+using System;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.IO;
+using System.Linq;
 
 namespace CSharpUtil.Services
 {
     public class Code128
     {
+        private static ImageFormat ResolveImageFormat(string filePath, ImageFormat defaultFormat)
+        {
+            string ext = (Path.GetExtension(filePath) ?? string.Empty).ToLowerInvariant();
+            switch (ext)
+            {
+                case ".png":
+                    return ImageFormat.Png;
+                case ".bmp":
+                    return ImageFormat.Bmp;
+                case ".gif":
+                    return ImageFormat.Gif;
+                case ".jpg":
+                case ".jpeg":
+                    return ImageFormat.Jpeg;
+                default:
+                    return defaultFormat;
+            }
+        }
+
         public string Generate(string code, string destinationPath)
         {
             try
             {
-                AssertConsern.AssertArgumentValidateFileName(ref destinationPath, "Code128", ".jpg",
-                         "Nome do Codigo de barras invalido!", "Geração do Codigo de Barras Code128");
+                if (string.IsNullOrWhiteSpace(code))
+                {
+                    UiNotifier.NotifyError("Code128", "Código de barras não informado.");
+                    return string.Empty;
+                }
 
-                string pathImage = destinationPath;
+                if (!AssertConsern.AssertArgumentValidateFileName(ref destinationPath, "Code128", ".bmp",
+                         "Nome do Codigo de barras invalido!", "Geração do Codigo de Barras Code128"))
+                {
+                    return string.Empty;
+                }
+
+                string safeCode = code.Trim();
+                string pathImage = destinationPath.Trim();
+                bool isEvenNumeric = safeCode.Length > 0 && safeCode.Length % 2 == 0 && safeCode.All(char.IsDigit);
+                var codeSet = isEvenNumeric
+                    ? Barcode128.Barcode128CodeSet.C
+                    : Barcode128.Barcode128CodeSet.B;
+
                 Barcode128 code128 = new Barcode128
                 {
                     Extended = true,
@@ -27,19 +63,26 @@ namespace CSharpUtil.Services
                     BarHeight = 100,
                     Size = 200,
                     Baseline = 20,
-                    Code = Barcode128.GetRawText(code, true, Barcode128.Barcode128CodeSet.C)
+                    Code = Barcode128.GetRawText(safeCode, true, codeSet)
                 };
 
-                Image img = code128.CreateDrawingImage(Color.Black, Color.White);
-                img = (new Bitmap(img, new Size(800, 150)));
-                img.Save(pathImage.Trim(), ImageFormat.Jpeg);
-                return pathImage.Trim();
+                using (Image rawImg = code128.CreateDrawingImage(Color.Black, Color.White))
+                using (Bitmap resized = new Bitmap(800, 150))
+                using (Graphics graphics = Graphics.FromImage(resized))
+                {
+                    graphics.Clear(Color.White);
+                    graphics.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    graphics.PixelOffsetMode = PixelOffsetMode.Half;
+                    graphics.DrawImage(rawImg, new Rectangle(0, 0, resized.Width, resized.Height));
+                    resized.Save(pathImage, ResolveImageFormat(pathImage, ImageFormat.Bmp));
+                }
+
+                return pathImage;
             }
             catch (Exception ex)
             {
-                LogService.Add(ex.Message);
-                MessageBox.Show(ex.Message, "Code128");
-                return "";
+                UiNotifier.NotifyError("Code128", ex.Message);
+                return string.Empty;
             }
         }
     }
