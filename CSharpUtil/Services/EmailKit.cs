@@ -6,6 +6,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Net;
+using System.Security.Authentication;
 using System.Text.RegularExpressions;
 
 namespace CSharpUtil.Services
@@ -45,6 +46,55 @@ namespace CSharpUtil.Services
             }
 
             return SecureSocketOptions.StartTlsWhenAvailable;
+        }
+
+        internal static SslProtocols ResolveSslProtocols()
+        {
+            // Native Clarion 5.5 hosts load CLR v4 without *.exe.config (4.0 quirk),
+            // where SslProtocols.None throws ArgumentException in SslState.ValidateCreateContext.
+            // Explicitly use TLS 1.2 for compatibility with modern SMTP servers and Windows/.NET 4.5-4.8.
+            return SslProtocols.Tls12;
+        }
+
+        internal static string FormatExceptionMessage(Exception ex)
+        {
+            if (ex == null)
+                return string.Empty;
+
+            string primary = ExtractSingleLineMessage(ex.Message, firstNonEmptyLineOnly: true);
+
+            Exception innermost = ex;
+            while (innermost.InnerException != null)
+            {
+                innermost = innermost.InnerException;
+            }
+
+            if (ReferenceEquals(innermost, ex))
+                return primary;
+
+            string inner = ExtractSingleLineMessage(innermost.Message, firstNonEmptyLineOnly: false);
+            if (string.IsNullOrWhiteSpace(inner) ||
+                (!string.IsNullOrEmpty(primary) && primary.IndexOf(inner, StringComparison.OrdinalIgnoreCase) >= 0))
+            {
+                return primary;
+            }
+
+            return string.IsNullOrEmpty(primary) ? inner : $"{primary} ({inner})";
+        }
+
+        private static string ExtractSingleLineMessage(string message, bool firstNonEmptyLineOnly)
+        {
+            if (string.IsNullOrWhiteSpace(message))
+                return string.Empty;
+
+            string source = message;
+            if (firstNonEmptyLineOnly)
+            {
+                var lines = message.Split(new[] { "\r\n", "\n", "\r" }, StringSplitOptions.None);
+                source = lines.FirstOrDefault(l => !string.IsNullOrWhiteSpace(l)) ?? string.Empty;
+            }
+
+            return Regex.Replace(source, @"\s+", " ").Trim();
         }
 
         internal static void PopulateBody(BodyBuilder bodyBuilder, string body)
@@ -182,6 +232,7 @@ namespace CSharpUtil.Services
                 using (var smtpClient = new SmtpClient())
                 {
                     smtpClient.Timeout = 30000;
+                    smtpClient.SslProtocols = ResolveSslProtocols();
                     smtpClient.Connect(safeHost, port, socketOptions);
                     if (useOAuth2)
                     {
@@ -200,7 +251,7 @@ namespace CSharpUtil.Services
             }
             catch (Exception ex)
             {
-                UiNotifier.RecordError($"EmailKit.{methodName} erro (host={safeHost}, port={port}, ssl={enableSsl}, socket={socketOptions}): {ex.Message}", ex);
+                UiNotifier.RecordError($"EmailKit.{methodName} erro (host={safeHost}, port={port}, ssl={enableSsl}, socket={socketOptions}): {FormatExceptionMessage(ex)}", ex);
                 return false;
             }
             finally

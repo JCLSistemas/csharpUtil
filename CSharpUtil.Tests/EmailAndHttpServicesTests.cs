@@ -10,6 +10,7 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
@@ -41,6 +42,7 @@ namespace CSharpUtil.Tests
             Assert.AreEqual(SecureSocketOptions.SslOnConnect, EmailKit.ResolveSocketOptions(465, 1));
             Assert.AreEqual(SecureSocketOptions.StartTls, EmailKit.ResolveSocketOptions(587, 1));
             Assert.AreEqual(SecureSocketOptions.StartTlsWhenAvailable, EmailKit.ResolveSocketOptions(587, 0));
+            Assert.AreEqual(SslProtocols.Tls12, EmailKit.ResolveSslProtocols());
 
             var plainBuilder = new BodyBuilder();
             EmailKit.PopulateBody(plainBuilder, "Linha 1\r\nLinha 2 <ok>");
@@ -128,6 +130,23 @@ namespace CSharpUtil.Tests
             StringAssert.Contains(UiNotifier.UltimoErro, "host=127.0.0.1");
             StringAssert.Contains(UiNotifier.UltimoErro, "socket=StartTlsWhenAvailable");
             Assert.IsFalse(UiNotifier.UltimoErro.Contains(secretPassword));
+        }
+
+        [TestMethod]
+        public void EmailKit_ResolveSslProtocols_AndFormatExceptionMessage()
+        {
+            SslProtocols protocols = EmailKit.ResolveSslProtocols();
+            Assert.AreEqual(SslProtocols.Tls12, protocols);
+            Assert.AreNotEqual(SslProtocols.None, protocols);
+
+            var inner = new ArgumentException("The specified value is not valid in the 'SslProtocolType' enumeration.", "sslProtocolType");
+            var outer = new SslHandshakeException("An error occurred while attempting to establish an SSL or TLS connection.\r\n\r\nThis usually means that the SSL certificate...", inner);
+
+            string formatted = EmailKit.FormatExceptionMessage(outer);
+            Assert.IsFalse(formatted.Contains("\r"));
+            Assert.IsFalse(formatted.Contains("\n"));
+            StringAssert.Contains(formatted, "An error occurred while attempting to establish an SSL or TLS connection.");
+            StringAssert.Contains(formatted, "SslProtocolType");
         }
 
         [TestMethod]
