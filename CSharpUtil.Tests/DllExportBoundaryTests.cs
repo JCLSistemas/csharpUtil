@@ -52,9 +52,9 @@ namespace CSharpUtil.Tests
             Assert.IsFalse(CSharpUtil.SendEmail(null, null, null, null, null, null, null, null, null, null, null, 0, 0, 0, 0));
             Assert.IsFalse(CSharpUtil.SendEmailOAuth2(null, null, null, null, null, null, null, null, null, null, null, 0, 0));
             Assert.IsNotNull(CSharpUtil.NewGuid());
-            Assert.AreEqual(string.Empty, CSharpUtil.TextToUtf8(null));
+            Assert.AreEqual(string.Empty, CSharpUtil.TextToUTF8(null));
             Assert.AreEqual(string.Empty, CSharpUtil.TextToUTF8(string.Empty));
-            Assert.AreEqual(string.Empty, CSharpUtil.Utf8ToText(null));
+            Assert.AreEqual(string.Empty, CSharpUtil.UTF8ToText(null));
             Assert.AreEqual(string.Empty, CSharpUtil.UTF8ToText(string.Empty));
             Assert.AreEqual(string.Empty, CSharpUtil.Code128(null, null));
             Assert.AreEqual(string.Empty, CSharpUtil.CodeInter25(null, null));
@@ -70,6 +70,7 @@ namespace CSharpUtil.Tests
             Assert.AreEqual(string.Empty, CSharpUtil.ViaCepGetAddressByCep(null));
             Assert.AreEqual(string.Empty, CSharpUtil.ViaCepGetCepByAddress(null, null, null));
             Assert.AreEqual(string.Empty, CSharpUtil.ConsultarCNPJ(null));
+            CSharpUtil.ConfigurarApiKeyCNPJa(null);
             Assert.AreEqual(string.Empty, CSharpUtil.ConsultarIBPTProdutos(null, null, null, null, null, null, null, null, null, null));
 
             Assert.AreEqual(0, CSharpUtil.MtbLogin(null));
@@ -168,6 +169,13 @@ namespace CSharpUtil.Tests
                     return new HttpResponseMessage(HttpStatusCode.OK)
                     {
                         Content = new StringContent("<xmlcep><cep>01001-000</cep><uf>SP</uf></xmlcep>", Encoding.UTF8, "application/xml")
+                    };
+                }
+                if (url.Contains("api.cnpja.com"))
+                {
+                    return new HttpResponseMessage(HttpStatusCode.OK)
+                    {
+                        Content = new StringContent("{\"taxId\":\"11222333000181\",\"company\":{\"legalName\":\"EMPRESA TESTE LTDA\"},\"status\":{\"label\":\"Ativa\"},\"type\":{\"code\":\"HEAD\",\"label\":\"Matriz\"}}", Encoding.UTF8, "application/json")
                     };
                 }
                 if (url.Contains("receitaws"))

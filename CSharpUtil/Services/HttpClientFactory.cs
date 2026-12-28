@@ -1,5 +1,6 @@
 using CSharpUtil.Validation;
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Net;
 using System.Net.Http;
@@ -113,23 +114,49 @@ namespace CSharpUtil.Services
             return ex;
         }
 
-        private static async Task<Tuple<bool, int, string, string>> FetchOnceAsync(string url)
+        private static async Task<Tuple<bool, int, string, string>> FetchOnceAsync(string url, IDictionary<string, string> headers)
         {
             HttpClient client = Client;
-            using (var response = await client.GetAsync(url).ConfigureAwait(false))
+            using (var request = new HttpRequestMessage(HttpMethod.Get, url))
             {
-                int code = (int)response.StatusCode;
-                string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-                if (response.IsSuccessStatusCode)
+                if (headers != null)
                 {
-                    return Tuple.Create(true, code, body ?? string.Empty, string.Empty);
+                    foreach (var kvp in headers)
+                    {
+                        if (!string.IsNullOrWhiteSpace(kvp.Key) && kvp.Value != null)
+                        {
+                            request.Headers.TryAddWithoutValidation(kvp.Key, kvp.Value);
+                        }
+                    }
                 }
 
-                return Tuple.Create(false, code, string.Empty, DescribeHttpError(code, response.ReasonPhrase));
+                using (var response = await client.SendAsync(request).ConfigureAwait(false))
+                {
+                    int code = (int)response.StatusCode;
+                    string body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+                    if (response.IsSuccessStatusCode)
+                    {
+                        return Tuple.Create(true, code, body ?? string.Empty, string.Empty);
+                    }
+
+                    return Tuple.Create(false, code, string.Empty, DescribeHttpError(code, response.ReasonPhrase));
+                }
             }
         }
 
         internal static bool GetStringWithRetry(string url, string context, out string content, out int statusCode, out string error)
+        {
+            return GetStringWithRetry(url, context, null, true, out content, out statusCode, out error);
+        }
+
+        internal static bool GetStringWithRetry(
+            string url,
+            string context,
+            IDictionary<string, string> headers,
+            bool recordErrorOnFailure,
+            out string content,
+            out int statusCode,
+            out string error)
         {
             content = string.Empty;
             statusCode = 0;
@@ -148,7 +175,7 @@ namespace CSharpUtil.Services
                 bool shouldRetry = false;
                 try
                 {
-                    var result = Task.Run(async () => await FetchOnceAsync(url).ConfigureAwait(false))
+                    var result = Task.Run(async () => await FetchOnceAsync(url, headers).ConfigureAwait(false))
                         .GetAwaiter()
                         .GetResult();
 
@@ -190,7 +217,10 @@ namespace CSharpUtil.Services
                 break;
             }
 
-            UiNotifier.RecordError($"[{context}] {error}");
+            if (recordErrorOnFailure)
+            {
+                UiNotifier.RecordError($"[{context}] {error}");
+            }
             return false;
         }
     }

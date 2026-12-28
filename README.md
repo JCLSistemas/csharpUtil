@@ -10,6 +10,7 @@ Os exports `v1` retornando `CSTRING` continuam 100% compatíveis. Para eliminar 
 MODULE('CSharpUtil.DLL')
   ! Controle silencioso e diagnóstico de erro
   ConfigurarModoSilencioso      (LONG),NAME('ConfigurarModoSilencioso'),PASCAL,RAW,DLL(TRUE)
+  ConfigurarApiKeyCNPJa         (*CSTRING),NAME('ConfigurarApiKeyCNPJa'),PASCAL,RAW,DLL(TRUE)
   ObterUltimoErro               (),CSTRING,NAME('ObterUltimoErro'),PASCAL,RAW,DLL(TRUE)
   ObterUltimoErroBuffer         (*CSTRING, LONG),SIGNED,NAME('ObterUltimoErroBuffer'),PASCAL,RAW,DLL(TRUE)
 
@@ -48,6 +49,31 @@ _Bytes    LONG
 
 - **Retorno `>= 0`:** quantidade de bytes (Windows-1252) gravados no buffer de saída (sem contar o `\0`).
 - **Retorno `-1`:** buffer insuficiente (ou erro interno). O buffer não é estourado e `ObterUltimoErro()` / `ObterUltimoErroBuffer()` informa o tamanho mínimo necessário (ex.: `"Buffer insuficiente: necessário X bytes (disponível: Y)."`).
+
+## Consulta de CNPJ (CNPJá v2 → Fallback ReceitaWS)
+
+`ConsultarCNPJ` e `ConsultarCNPJBuffer` validam o CNPJ localmente (14 dígitos, rejeição de dígitos repetidos e 2 dígitos verificadores) e consultam os provedores na seguinte ordem:
+
+1. **CNPJá v2 (principal):** `GET https://api.cnpja.com/v2/establishments/{cnpj}` — modo público gratuito por padrão (sem cabeçalho `Authorization` e sem *query parameters*).
+2. **ReceitaWS (fallback automático):** `GET https://www.receitaws.com.br/v1/cnpj/{cnpj}` — acionada automaticamente em qualquer falha do CNPJá (`429`, `5xx`, `401`, `403`, `404`, `400`, timeout, erro de rede, corpo vazio ou JSON inválido/sem `company.legalName`).
+
+O retorno XML `<root>...</root>` é normalizado para preservar os 25 campos e formatos esperados por `GlobalCNPJ:QReceitaWS` (`status="OK"`, `cep` `##.###-###`, `telefone` `(DD) NNNN-NNNN` / `(DD) NNNNN-NNNN` separados por ` / `, `abertura`/`data_situacao`/`data_situacao_especial` em `dd/MM/yyyy`, `cnpj` `##.###.###/####-##`, `capital_social` com ponto decimal e 2 casas, `tipo` `MATRIZ`/`FILIAL` e `situacao` em caixa alta).
+
+### API Key Opcional do CNPJá
+
+Quando desejar utilizar uma chave autenticada do CNPJá (enviada em `Authorization: <chave>`, sem prefixo `Bearer` e nunca gravada em logs/erros), a resolução segue esta precedência:
+
+1. **Em memória (runtime):** chamar `ConfigurarApiKeyCNPJa('SUA_CHAVE')` (passar `''` limpa o override e retorna às demais fontes).
+2. **Variável de ambiente:** `CNPJA_API_KEY`.
+3. **Arquivo `CSharpUtil.dll.config`** na mesma pasta da `CSharpUtil.dll` (lido diretamente via `XDocument`, independente de `*.exe.config` do host Clarion):
+   ```xml
+   <configuration>
+     <appSettings>
+       <add key="CNPJaApiKey" value="SUA_CHAVE" />
+     </appSettings>
+   </configuration>
+   ```
+4. **Modo público gratuito** (nenhuma chave configurada).
 
 ## Alerta Operacional: Limite de Buffer em `FEWLI075.clw`
 

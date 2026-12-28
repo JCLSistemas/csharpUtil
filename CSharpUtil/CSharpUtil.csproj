@@ -176,6 +176,8 @@
     <Compile Include="Motoboy\Helper\JsonFieldHelper.cs" />
     <Compile Include="Motoboy\VivaMotoApiService.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
+    <Compile Include="Services\CnpjLookupService.cs" />
+    <Compile Include="Services\CNPJaService.cs" />
     <Compile Include="Services\Code128.cs" />
     <Compile Include="Services\CodeInter25.cs" />
     <Compile Include="Services\CodeQR.cs" />

@@ -321,22 +321,10 @@ namespace CSharpUtil
             return ExecuteSafeString(nameof(NewGuid), () => General.NewGuid());
         }
 
-        [DllExport("TextToUtf8", CallingConvention = CallingConvention.StdCall)]
-        public static string TextToUtf8(string text)
-        {
-            return ExecuteSafeString(nameof(TextToUtf8), () => General.TextToUtf8(SafeString(text)));
-        }
-
         [DllExport("TextToUTF8", CallingConvention = CallingConvention.StdCall)]
         public static string TextToUTF8(string text)
         {
             return ExecuteSafeString(nameof(TextToUTF8), () => General.TextToUtf8(SafeString(text)));
-        }
-
-        [DllExport("Utf8ToText", CallingConvention = CallingConvention.StdCall)]
-        public static string Utf8ToText(string text)
-        {
-            return ExecuteSafeString(nameof(Utf8ToText), () => General.Utf8ToText(SafeString(text)));
         }
 
         [DllExport("UTF8ToText", CallingConvention = CallingConvention.StdCall)]
@@ -456,18 +444,25 @@ namespace CSharpUtil
                 ViaCep.GetCepByAddress(SafeString(UF), SafeString(Cidade), SafeString(Endereco)));
         }
 
+        [DllExport("ConfigurarApiKeyCNPJa", CallingConvention = CallingConvention.StdCall)]
+        public static void ConfigurarApiKeyCNPJa(string apiKey)
+        {
+            ExecuteSafe(nameof(ConfigurarApiKeyCNPJa), () =>
+                CNPJaService.ConfigurarApiKey(SafeString(apiKey)));
+        }
+
         [DllExport("ConsultarCNPJ", CallingConvention = CallingConvention.StdCall)]
         public static string ConsultarCNPJ(string cnpj)
         {
             return ExecuteSafeString(nameof(ConsultarCNPJ), () =>
-                ReceitaWS.ConsultarCNPJ(SafeString(cnpj)));
+                CnpjLookupService.ConsultarCNPJ(SafeString(cnpj)));
         }
 
         [DllExport("ConsultarCNPJBuffer", CallingConvention = CallingConvention.StdCall)]
         public static int ConsultarCNPJBuffer(string cnpj, [MarshalAs(UnmanagedType.LPStr)] StringBuilder output, int maxLength)
         {
             return ExecuteSafeBuffer(nameof(ConsultarCNPJBuffer), output, maxLength, () =>
-                ReceitaWS.ConsultarCNPJ(SafeString(cnpj)));
+                CnpjLookupService.ConsultarCNPJ(SafeString(cnpj)));
         }
 
         [DllExport("ConsultarIBPTProdutos", CallingConvention = CallingConvention.StdCall)]
